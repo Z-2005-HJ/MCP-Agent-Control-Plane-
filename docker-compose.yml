@@ -1,0 +1,172 @@
+name: mcp-agent-control-plane
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-controlplane}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-controlplane}
+      POSTGRES_DB: ${POSTGRES_DB:-controlplane}
+    ports:
+      - "${POSTGRES_PORT:-15432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-controlplane} -d ${POSTGRES_DB:-controlplane}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - controlplane
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-controlplane-redis-password}"]
+    ports:
+      - "${REDIS_PORT:-16379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-controlplane-redis-password}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - controlplane
+
+  migrate:
+    build:
+      context: ./backend
+    restart: "no"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://controlplane:controlplane@postgres:5432/controlplane}
+      REDIS_URL: ${REDIS_URL:-redis://:controlplane-redis-password@redis:6379/0}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
+    networks:
+      - controlplane
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://controlplane:controlplane@postgres:5432/controlplane}
+      REDIS_URL: ${REDIS_URL:-redis://:controlplane-redis-password@redis:6379/0}
+      APP_ENV: ${APP_ENV:-docker}
+      APP_OPERATIONS_MODE: ${APP_OPERATIONS_MODE:-staging}
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      DEFAULT_ADMIN_EMAIL: ${DEFAULT_ADMIN_EMAIL:-admin@example.com}
+      DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD:-ChangeMe123!}
+      TRUSTED_HOSTS: '${TRUSTED_HOSTS:-["localhost","127.0.0.1","backend","frontend"]}'
+      CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:15173","http://127.0.0.1:15173"]}'
+      REQUEST_BODY_LIMIT_BYTES: ${REQUEST_BODY_LIMIT_BYTES:-2097152}
+      RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-120}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RELEASE_GATE_ENFORCED: ${RELEASE_GATE_ENFORCED:-true}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "${BACKEND_PORT:-18000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready').read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - controlplane
+
+  worker:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://controlplane:controlplane@postgres:5432/controlplane}
+      REDIS_URL: ${REDIS_URL:-redis://:controlplane-redis-password@redis:6379/0}
+      APP_ENV: ${APP_ENV:-docker}
+      APP_OPERATIONS_MODE: ${APP_OPERATIONS_MODE:-staging}
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      DEFAULT_ADMIN_EMAIL: ${DEFAULT_ADMIN_EMAIL:-admin@example.com}
+      DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD:-ChangeMe123!}
+      REQUEST_BODY_LIMIT_BYTES: ${REQUEST_BODY_LIMIT_BYTES:-2097152}
+      RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-120}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RELEASE_GATE_ENFORCED: ${RELEASE_GATE_ENFORCED:-true}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "worker.py"]
+    networks:
+      - controlplane
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: /api
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-15173}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - controlplane
+
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v2.54.1}
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "${PROMETHEUS_PORT:-19090}:9090"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - controlplane
+
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:11.1.4}
+    restart: unless-stopped
+    ports:
+      - "${GRAFANA_PORT:-13000}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_started
+    networks:
+      - controlplane
+
+  alertmanager:
+    image: ${ALERTMANAGER_IMAGE:-prom/alertmanager:v0.27.0}
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "${ALERTMANAGER_PORT:-19093}:9093"
+    networks:
+      - controlplane
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  controlplane:
+    name: mcp-agent-control-plane-net

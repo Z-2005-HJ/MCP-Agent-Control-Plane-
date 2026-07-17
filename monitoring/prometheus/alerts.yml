@@ -1,0 +1,27 @@
+groups:
+  - name: mcp-control-plane
+    rules:
+      - alert: BackendDown
+        expr: up{job="backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Backend is unavailable
+
+      - alert: ToolCallFailureSpike
+        expr: increase(mcp_control_plane_mcp_tool_call_failures_total[5m]) > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: MCP tool failures spiking
+
+      - alert: ApprovalBacklog
+        expr: increase(mcp_control_plane_approvals_total{status="pending"}[15m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Approval queue growth detected
+

@@ -1,0 +1,40 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "panels": [
+    {
+      "type": "stat",
+      "title": "HTTP Requests / 5m",
+      "targets": [{ "expr": "sum(increase(mcp_control_plane_http_requests_total[5m]))" }],
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 }
+    },
+    {
+      "type": "stat",
+      "title": "Tool Call Failures / 5m",
+      "targets": [{ "expr": "sum(increase(mcp_control_plane_mcp_tool_call_failures_total[5m]))" }],
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 }
+    },
+    {
+      "type": "stat",
+      "title": "Model Calls / 5m",
+      "targets": [{ "expr": "sum(increase(mcp_control_plane_model_calls_total[5m]))" }],
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 }
+    },
+    {
+      "type": "timeseries",
+      "title": "Ingestion Throughput",
+      "targets": [{ "expr": "sum by (entity) (increase(mcp_control_plane_ingest_events_total[5m]))" }],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 }
+    },
+    {
+      "type": "timeseries",
+      "title": "Approval Events",
+      "targets": [{ "expr": "sum by (status) (increase(mcp_control_plane_approvals_total[5m]))" }],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 }
+    }
+  ],
+  "schemaVersion": 39,
+  "title": "MCP Agent Control Plane",
+  "version": 1
+}
+
